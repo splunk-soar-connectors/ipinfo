@@ -14,7 +14,7 @@
 import re
 
 from soar_sdk.abstract import SOARClient
-from soar_sdk.action_results import ActionOutput, OutputField
+from soar_sdk.action_results import ActionOutput, ActionResult, OutputField
 from soar_sdk.exceptions import ActionFailure
 from soar_sdk.params import Param, Params
 
@@ -51,8 +51,12 @@ class Prefixes6Output(IpinfoOutput):
 
 class LookupAsnOutput(IpinfoOutput):
     # Field order sets the widget table column order, matching legacy:
-    # ASN, Name, Domain, Registry, Country
+    # ASN, Status, Name, Domain, Registry, Country
     asn: str | None = OutputField(cef_types=["asn"], example_values=["AS7922"])
+    # Legacy's table had a Status column from the action result; SDK tables only
+    # show output fields, so keep it as a field: "success" here, and "failed" from
+    # lookup_asn_action when the lookup fails.
+    status: str | None = OutputField(example_values=["success"], column_name="Status")
     name: str | None = OutputField(
         example_values=["Comcast Cable Communications, LLC"], column_name="Name"
     )
@@ -62,7 +66,8 @@ class LookupAsnOutput(IpinfoOutput):
     registry: str | None = OutputField(example_values=["arin"], column_name="Registry")
     country: str | None = OutputField(example_values=["US"], column_name="Country")
     allocated: str | None = OutputField(example_values=["1997-02-14"])
-    num_ips: float | None = OutputField(example_values=[71211264])
+    # ipinfo sends a whole number; float would store 71211264 as 71211264.0
+    num_ips: int | None = OutputField(example_values=[71211264])
     type: str | None = OutputField(example_values=["isp"])
     prefixes: list[PrefixesOutput] | None = None
     prefixes6: list[Prefixes6Output] | None = None
@@ -86,4 +91,22 @@ def lookup_asn(
         LookupAsnSummary(name=response.get("name"), num_ips=response.get("num_ips"))
     )
 
-    return LookupAsnOutput(**response)
+    # Drop any "status" key from ipinfo so it can't overwrite the Status column value
+    response.pop("status", None)
+    return LookupAsnOutput(status="success", **response)
+
+
+def lookup_asn_action(params: LookupAsnParams, soar: SOARClient, asset: Asset):
+    """Lookup the details of an Autonomous System Number"""
+    # Registered as "lookup asn" (see register_actions). Legacy's table showed
+    # "<ASN> | failed" for a failed lookup. The SDK's own failure result has no
+    # parameters and no data, so its row is all None. Build the failed result here
+    # instead, with the parameters and a status row. No return annotation on
+    # purpose: the output schema comes from output_class=LookupAsnOutput.
+    try:
+        return lookup_asn(params, soar, asset)
+    except ActionFailure as e:
+        e.set_action_name("lookup asn")
+        result = ActionResult(status=False, message=str(e), param=params.model_dump())
+        result.add_data({"status": "failed"})
+        return result

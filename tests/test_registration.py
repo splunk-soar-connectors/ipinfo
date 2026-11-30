@@ -37,9 +37,34 @@ def test_lookup_ip_uses_the_custom_map_view() -> None:
 def test_lookup_asn_uses_a_table_widget() -> None:
     action = app.actions_manager.get_action("lookup_asn")
 
+    assert action.meta.action == "lookup asn"
+    assert (
+        action.meta.description == "Lookup the details of an Autonomous System Number"
+    )
+    assert action.meta.summary_type is not None
     assert action.meta.render_as == "table"
     assert action.meta.read_only is True
     assert action.meta.type == "investigate"
+
+
+def test_lookup_asn_table_columns_match_legacy() -> None:
+    # The table widget shows only datapaths with a column_name. The Status column
+    # reads action_result.data.*.status: "success", or "failed" from lookup_asn_action
+    action = app.actions_manager.get_action("lookup_asn")
+    output_fields = action.meta.model_dump()["output"]
+    columns = sorted(
+        (f for f in output_fields if "column_name" in f),
+        key=lambda f: f["column_order"],
+    )
+
+    assert [(f["column_name"], f["data_path"]) for f in columns] == [
+        ("ASN", "action_result.parameter.asn"),
+        ("Status", "action_result.data.*.status"),
+        ("Name", "action_result.data.*.name"),
+        ("Domain", "action_result.data.*.domain"),
+        ("Registry", "action_result.data.*.registry"),
+        ("Country", "action_result.data.*.country"),
+    ]
 
 
 def test_make_request_is_a_generic_action() -> None:
@@ -48,6 +73,16 @@ def test_make_request_is_a_generic_action() -> None:
     assert action.meta.action == "make request"
     assert action.meta.type == "generic"
     assert action.meta.read_only is False
+
+
+def test_make_request_keeps_the_sdk_output_datapaths() -> None:
+    # The registered function returns an ActionResult (to carry a summary), so the
+    # output schema must come from output_class=MakeRequestOutput
+    action = app.actions_manager.get_action("make_request")
+    data_paths = {f["data_path"] for f in action.meta.model_dump()["output"]}
+
+    assert "action_result.data.*.status_code" in data_paths
+    assert "action_result.data.*.response_body" in data_paths
 
 
 def test_asset_token_is_sensitive() -> None:

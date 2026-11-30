@@ -103,3 +103,14 @@ def test_template_renders_when_fields_are_missing() -> None:
     assert "Rendering Failed" not in html
     assert "Data parsing failed" not in html
     assert "203.0.113.9" in html
+
+
+def test_template_keeps_the_ip_out_of_javascript() -> None:
+    # The IP goes in an HTML-escaped data attribute, never inside the onclick code
+    hostile = {**GOOGLE, "ip": "1.2.3.4'); alert(1); ('"}
+
+    html = _render_like_soar([hostile])
+
+    assert "this.dataset.ip" in html
+    assert "alert(1); (&#39;" in html
+    assert "'); alert(1)" not in html

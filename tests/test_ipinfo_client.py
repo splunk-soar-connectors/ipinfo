@@ -120,3 +120,103 @@ def test_get_raises_on_non_json_reply(monkeypatch, asset) -> None:
         match=re.escape("Unable to parse JSON response. Status code: 502"),
     ):
         ipinfo_client.ipinfo_get(asset, "8.8.8.8/json")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        # No "error" key: legacy-style code printed the whole body
+        httpx2.Response(403, json={"detail": "bad token", "token": FAKE_TOKEN}),
+        # "error" is an object that contains the token
+        httpx2.Response(
+            403,
+            json={"error": {"title": "Bad token", "message": f"token {FAKE_TOKEN}"}},
+        ),
+        # "error" text that contains the token
+        httpx2.Response(401, json={"error": f"Unknown token {FAKE_TOKEN}"}),
+        # Not JSON: the raw text was printed
+        httpx2.Response(500, text=f"<html>token={FAKE_TOKEN}</html>"),
+    ],
+)
+def test_get_never_puts_the_token_in_errors(monkeypatch, asset, response) -> None:
+    _fake_httpx(monkeypatch, response)
+
+    with pytest.raises(ActionFailure) as excinfo:
+        ipinfo_client.ipinfo_get(asset, "8.8.8.8/json")
+
+    assert FAKE_TOKEN not in str(excinfo.value)
+    assert f"Status code: {response.status_code}" in str(excinfo.value)
+
+
+def test_get_does_not_print_other_reply_fields(monkeypatch, asset) -> None:
+    _fake_httpx(monkeypatch, httpx2.Response(403, json={"detail": "secret-ish"}))
+
+    with pytest.raises(ActionFailure) as excinfo:
+        ipinfo_client.ipinfo_get(asset, "8.8.8.8/json")
+
+    assert "secret-ish" not in str(excinfo.value)
+    assert "Unknown error" in str(excinfo.value)
+
+
+def test_get_shows_title_and_message_of_an_error_object(monkeypatch, asset) -> None:
+    # ipinfo's 404 for an unknown IP uses this shape
+    _fake_httpx(
+        monkeypatch,
+        httpx2.Response(
+            404,
+            json={
+                "status": 404,
+                "error": {"title": "Wrong ip", "message": "Use a valid IP"},
+            },
+        ),
+    )
+
+    with pytest.raises(ActionFailure, match="Wrong ip: Use a valid IP"):
+        ipinfo_client.ipinfo_get(asset, "nope/json")
+
+
+def test_get_rejects_a_redirect(monkeypatch, asset) -> None:
+    _fake_httpx(monkeypatch, httpx2.Response(302, json={"ip": "8.8.8.8"}))
+
+    with pytest.raises(ActionFailure, match="Status code: 302"):
+        ipinfo_client.ipinfo_get(asset, "8.8.8.8/json")
+
+
+@pytest.mark.parametrize("body", ['[{"ip": "8.8.8.8"}]', "null", '"text"', "5"])
+def test_get_rejects_a_reply_that_is_not_an_object(monkeypatch, asset, body) -> None:
+    _fake_httpx(monkeypatch, httpx2.Response(200, text=body))
+
+    with pytest.raises(ActionFailure, match="Expected a JSON object"):
+        ipinfo_client.ipinfo_get(asset, "8.8.8.8/json")
+
+
+@pytest.mark.parametrize("name", ["authorization", "AUTHORIZATION", "Authorization"])
+def test_asset_token_replaces_a_user_authorization_header(
+    monkeypatch, asset, name: str
+) -> None:
+    calls = _fake_httpx(monkeypatch, httpx2.Response(200, json=SAMPLE_IP_RESPONSE))
+
+    ipinfo_client.ipinfo_request(
+        asset, "GET", "8.8.8.8/json", headers={name: "Bearer wrong", "X-Other": "1"}
+    )
+
+    auth = {
+        k: v for k, v in calls[0]["headers"].items() if k.lower() == "authorization"
+    }
+    assert auth == {"Authorization": f"Bearer {FAKE_TOKEN}"}
+    assert calls[0]["headers"]["X-Other"] == "1"
+
+
+def test_user_authorization_header_is_kept_without_an_asset_token(
+    monkeypatch, asset_without_token
+) -> None:
+    calls = _fake_httpx(monkeypatch, httpx2.Response(200, json=SAMPLE_IP_RESPONSE))
+
+    ipinfo_client.ipinfo_request(
+        asset_without_token,
+        "GET",
+        "8.8.8.8/json",
+        headers={"authorization": "Bearer mine"},
+    )
+
+    assert calls[0]["headers"] == {"authorization": "Bearer mine"}

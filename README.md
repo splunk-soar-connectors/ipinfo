@@ -1,7 +1,7 @@
 # IPinfo
 
 Publisher: Splunk <br>
-Connector Version: 3.0.0 <br>
+Connector Version: 2.0.6 <br>
 Product Vendor: ipinfo.io <br>
 Product Name: ipinfo.io <br>
 Minimum Product Version: 7.0.0
@@ -19,7 +19,7 @@ VARIABLE | REQUIRED | TYPE | DESCRIPTION
 ### Supported Actions
 
 [test connectivity](#action-test-connectivity) - test connectivity <br>
-[make request](#action-make-request) - Make an arbitrary ipinfo.io API request using this asset's token. <br>
+[make request](#action-make-request) - Make an arbitrary ipinfo.io API request using this asset's token. The action completes for any HTTP status; check the status code in the summary or the status_code output. <br>
 [lookup ip](#action-lookup-ip) - Lookup the details of an IP address <br>
 [lookup asn](#action-lookup-asn) - Lookup the details of an Autonomous System Number
 
@@ -47,7 +47,7 @@ summary.total_objects_successful | numeric | | 1 |
 
 ## action: 'make request'
 
-Make an arbitrary ipinfo.io API request using this asset's token.
+Make an arbitrary ipinfo.io API request using this asset's token. The action completes for any HTTP status; check the status code in the summary or the status_code output.
 
 Type: **generic** <br>
 Read only: **False**
@@ -159,6 +159,7 @@ action_result.status | string | | success failure |
 action_result.message | string | | |
 action_result.parameter.asn | string | `asn` | |
 action_result.data.\*.asn | string | `asn` | AS7922 |
+action_result.data.\*.status | string | | success |
 action_result.data.\*.name | string | | Comcast Cable Communications, LLC |
 action_result.data.\*.domain | string | `domain` | comcast.net |
 action_result.data.\*.registry | string | | arin |

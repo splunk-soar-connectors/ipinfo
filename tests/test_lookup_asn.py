@@ -23,7 +23,12 @@ from typing import Any
 import pytest
 from soar_sdk.exceptions import ActionFailure
 
-from src.actions.lookup_asn import LookupAsnOutput, LookupAsnParams, lookup_asn
+from src.actions.lookup_asn import (
+    LookupAsnOutput,
+    LookupAsnParams,
+    lookup_asn,
+    lookup_asn_action,
+)
 
 from .conftest import SAMPLE_ASN_RESPONSE
 
@@ -57,6 +62,24 @@ def test_lookup_asn_returns_asn_details(monkeypatch, soar, asset) -> None:
     assert output.country == "US"
     assert output.prefixes[0].netblock == "8.8.8.0/24"
     assert output.prefixes6[0].netblock == "2001:4860::/32"
+
+
+def test_lookup_asn_sets_status_for_the_table_column(monkeypatch, soar, asset) -> None:
+    _fake_ipinfo(monkeypatch, SAMPLE_ASN_RESPONSE)
+
+    output = lookup_asn(LookupAsnParams(asn="AS15169"), soar, asset)
+
+    assert output.status == "success"
+
+
+def test_lookup_asn_status_is_not_overwritten_by_ipinfo(
+    monkeypatch, soar, asset
+) -> None:
+    _fake_ipinfo(monkeypatch, {**SAMPLE_ASN_RESPONSE, "status": "ALLOCATION"})
+
+    output = lookup_asn(LookupAsnParams(asn="AS15169"), soar, asset)
+
+    assert output.status == "success"
 
 
 def test_lookup_asn_sets_summary(monkeypatch, soar, asset) -> None:
@@ -125,3 +148,74 @@ def test_lookup_asn_keeps_fields_that_are_not_declared(
 
     assert output.model_dump()["peers"] == ["AS1"]
     assert output.model_dump()["upstreams"] == ["AS2"]
+
+
+def test_num_ips_stays_a_whole_number(monkeypatch, soar, asset) -> None:
+    # Legacy stored ipinfo's integer as is; a float field would store 16000000.0
+    _fake_ipinfo(monkeypatch, SAMPLE_ASN_RESPONSE)
+
+    stored = lookup_asn(LookupAsnParams(asn="AS15169"), soar, asset).model_dump()
+
+    assert stored["num_ips"] == 16000000
+    assert isinstance(stored["num_ips"], int)
+
+
+def test_stored_asn_result_leaves_out_fields_ipinfo_did_not_send(
+    monkeypatch, soar, asset
+) -> None:
+    _fake_ipinfo(monkeypatch, {"asn": "AS15169", "name": "Google LLC"})
+
+    stored = lookup_asn(LookupAsnParams(asn="AS15169"), soar, asset).model_dump()
+
+    assert stored == {"asn": "AS15169", "name": "Google LLC", "status": "success"}
+
+
+def test_prefix_status_is_kept_in_nested_rows(monkeypatch, soar, asset) -> None:
+    # Only the top-level "status" is replaced; prefixes keep ipinfo's own status
+    _fake_ipinfo(monkeypatch, SAMPLE_ASN_RESPONSE)
+
+    stored = lookup_asn(LookupAsnParams(asn="AS15169"), soar, asset).model_dump()
+
+    assert stored["prefixes"][0]["status"] == "ASSIGNMENT"
+
+
+def test_failed_lookup_shows_a_failed_row_like_legacy(monkeypatch, soar, asset) -> None:
+    # Legacy's table showed "<ASN> | failed"; the SDK's own failure result has no
+    # parameters or data, so lookup_asn_action builds it
+    def fake_ipinfo_get(asset: Any, endpoint: str) -> dict[str, Any]:
+        raise ActionFailure(
+            "API returned an error. Status code: 401. Error: Token does not have access to this API"
+        )
+
+    monkeypatch.setattr(lookup_asn_module, "ipinfo_get", fake_ipinfo_get)
+
+    result = lookup_asn_action(LookupAsnParams(asn="AS15169"), soar, asset)
+
+    assert result.get_status() is False
+    assert result.get_message() == (
+        "Action failure in lookup asn: API returned an error. Status code: 401. "
+        "Error: Token does not have access to this API"
+    )
+    assert result.get_param()["asn"] == "AS15169"
+    assert result.get_data() == [{"status": "failed"}]
+
+
+def test_invalid_asn_also_shows_a_failed_row(monkeypatch, soar, asset) -> None:
+    _fake_ipinfo(monkeypatch, SAMPLE_ASN_RESPONSE)
+
+    result = lookup_asn_action(LookupAsnParams(asn="ASP15169"), soar, asset)
+
+    assert result.get_status() is False
+    assert "Invalid ASN: ASP15169" in result.get_message()
+    assert result.get_param()["asn"] == "ASP15169"
+    assert result.get_data() == [{"status": "failed"}]
+
+
+def test_successful_lookup_is_returned_unchanged(monkeypatch, soar, asset) -> None:
+    _fake_ipinfo(monkeypatch, SAMPLE_ASN_RESPONSE)
+
+    output = lookup_asn_action(LookupAsnParams(asn="AS15169"), soar, asset)
+
+    assert isinstance(output, LookupAsnOutput)
+    assert output.status == "success"
+    assert soar.summary.name == "Google LLC"

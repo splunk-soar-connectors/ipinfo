@@ -1,6 +1,6 @@
 [project]
 name = "ipinfo"
-version = "3.0.0"
+version = "2.0.6"
 description = "Uses ipinfo.io to lookup IP addresses and Autonomous System Numbers"
 license = "Copyright (c) 2019-2026 Splunk Inc."
 requires-python = ">=3.13, <3.16, !=3.14.*"

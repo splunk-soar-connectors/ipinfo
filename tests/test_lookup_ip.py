@@ -180,3 +180,38 @@ def test_lookup_ip_keeps_fields_that_are_not_declared(monkeypatch, soar, asset) 
     assert stored["asn"]["country"] == "US"
     # SOAR stores the dump and the widget reads it back into the model
     assert LookupIpOutput(**stored).model_dump()["privacy"]["service"] == "PrivateVPN"
+
+
+def test_stored_result_leaves_out_fields_ipinfo_did_not_send(
+    monkeypatch, soar, asset
+) -> None:
+    # Legacy stored only the keys ipinfo sent; a free plan has no carrier/company
+    _fake_ipinfo(monkeypatch, SAMPLE_IP_RESPONSE)
+
+    stored = lookup_ip(LookupIpParams(ip="8.8.8.8"), soar, asset).model_dump(
+        by_alias=True
+    )
+
+    assert "carrier" not in stored
+    assert "company" not in stored
+    assert stored["city"] == "Mountain View"
+    assert stored["loc"] == {"latitude": "37.4056", "longitude": "-122.0775"}
+
+
+def test_stored_result_keeps_a_null_that_ipinfo_sent(monkeypatch, soar, asset) -> None:
+    _fake_ipinfo(monkeypatch, {**SAMPLE_IP_RESPONSE, "postal": None})
+
+    stored = lookup_ip(LookupIpParams(ip="8.8.8.8"), soar, asset).model_dump()
+
+    assert "postal" in stored
+    assert stored["postal"] is None
+
+
+def test_stored_result_leaves_out_unsent_nested_fields(
+    monkeypatch, soar, asset
+) -> None:
+    _fake_ipinfo(monkeypatch, {**SAMPLE_IP_RESPONSE, "company": {"name": "Google LLC"}})
+
+    stored = lookup_ip(LookupIpParams(ip="8.8.8.8"), soar, asset).model_dump()
+
+    assert stored["company"] == {"name": "Google LLC"}

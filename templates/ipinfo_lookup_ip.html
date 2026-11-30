@@ -67,8 +67,10 @@
           {% for r in results %}
             <tr>
               <td class="widget-td">
+                {# The IP is passed via an escaped data attribute, never inside JavaScript #}
                 <a href="javascript:;"
-                   onclick="context_menu(this, [{'contains': ['ip'], 'value': '{{ r.ip }}'}], 0, {{ container_id }}, null, false);">
+                   data-ip="{{ r.ip }}"
+                   onclick="context_menu(this, [{'contains': ['ip'], 'value': this.dataset.ip}], 0, {{ container_id | int }}, null, false);">
                   {{ r.ip }}
                   &nbsp;
                   <span class="fa fa-caret-down" style="font-size: smaller;"></span>

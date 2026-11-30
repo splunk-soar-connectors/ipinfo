@@ -21,7 +21,11 @@ import httpx2
 import pytest
 from soar_sdk.exceptions import ActionFailure
 
-from src.actions.make_request import IpinfoMakeRequestParams, make_request
+from src.actions.make_request import (
+    IpinfoMakeRequestParams,
+    make_request,
+    make_request_action,
+)
 from src.consts import IPINFO_DEFAULT_TIMEOUT
 
 from .conftest import FAKE_TOKEN
@@ -81,7 +85,18 @@ def test_endpoint_without_leading_slash_is_fixed(monkeypatch, soar, asset) -> No
 
 
 @pytest.mark.parametrize(
-    "endpoint", ["https://example.com/x", "http://example.com/x", "", "   "]
+    "endpoint",
+    [
+        "https://example.com/x",
+        "http://example.com/x",
+        "HTTPS://example.com/x",
+        "Http://example.com/x",
+        "ftp://example.com/x",
+        "//example.com/x",
+        "/8.8.8.8/json#abc",
+        "",
+        "   ",
+    ],
 )
 def test_full_urls_and_empty_endpoints_are_rejected(
     monkeypatch, soar, asset, endpoint: str
@@ -139,7 +154,35 @@ def test_json_query_parameters_are_passed_as_params(monkeypatch, soar, asset) ->
     )
 
     assert calls[0]["endpoint"] == "/8.8.8.8"
-    assert calls[0]["params"] == {"fields": "city"}
+    assert calls[0]["params"] == [("fields", "city")]
+
+
+def test_json_query_parameters_are_merged_with_the_endpoint_query(
+    monkeypatch, soar, asset
+) -> None:
+    # httpx replaces the endpoint's query when params are given, so it must be merged
+    calls = _fake_ipinfo(monkeypatch, httpx2.Response(200))
+
+    make_request(
+        _params(
+            endpoint="/8.8.8.8/json?fields=city&x=old", query_parameters='{"x": "1"}'
+        ),
+        soar,
+        asset,
+    )
+
+    assert calls[0]["endpoint"] == "/8.8.8.8/json"
+    assert calls[0]["params"] == [("fields", "city"), ("x", "1")]
+
+
+def test_json_query_list_values_become_repeated_parameters(
+    monkeypatch, soar, asset
+) -> None:
+    calls = _fake_ipinfo(monkeypatch, httpx2.Response(200))
+
+    make_request(_params(query_parameters='{"a": [1, 2]}'), soar, asset)
+
+    assert calls[0]["params"] == [("a", 1), ("a", 2)]
 
 
 def test_query_string_is_appended_to_the_endpoint(monkeypatch, soar, asset) -> None:
@@ -309,3 +352,50 @@ def test_non_string_header_values_are_converted(monkeypatch, soar, asset) -> Non
 
     assert calls[0]["headers"]["X-Retry"] == "1"
     assert calls[0]["headers"]["X-Debug"] == "True"
+
+
+def test_json_null_body_is_sent_as_null(monkeypatch, soar, asset) -> None:
+    # httpx sends no body for json=None, so an explicit null must go as text
+    calls = _fake_ipinfo(monkeypatch, httpx2.Response(200))
+
+    make_request(
+        _params(http_method="POST", endpoint="/batch", body="null"), soar, asset
+    )
+
+    assert calls[0]["json_body"] is None
+    assert calls[0]["content"] == "null"
+
+
+def test_make_request_does_not_raise_on_404(monkeypatch, soar, asset) -> None:
+    # The run completes; playbooks branch on status_code
+    _fake_ipinfo(monkeypatch, httpx2.Response(404, json={"error": "Not found"}))
+
+    output = make_request(_params(endpoint="/notanip/json"), soar, asset)
+
+    assert output.status_code == 404
+
+
+def test_action_result_shows_the_status_code_in_summary_and_message(
+    monkeypatch, soar, asset
+) -> None:
+    # SDK 8.0.2 ignores soar.set_summary() for make request, so the action builds
+    # the ActionResult itself; a 404 still completes but is visible in the summary
+    _fake_ipinfo(monkeypatch, httpx2.Response(404, json={"error": "Not found"}))
+
+    result = make_request_action(_params(endpoint="/notanip/json"), soar, asset)
+
+    assert result.get_status() is True
+    assert result.get_message() == "Status code: 404"
+    assert result.get_summary() == {"status_code": 404}
+    assert result.get_data() == [
+        {"status_code": 404, "response_body": '{"error":"Not found"}'}
+    ]
+    assert result.get_param()["endpoint"] == "/notanip/json"
+
+
+def test_action_result_body_is_still_redacted(monkeypatch, soar, asset) -> None:
+    _fake_ipinfo(monkeypatch, httpx2.Response(200, json={"token": FAKE_TOKEN}))
+
+    result = make_request_action(_params(endpoint="/me"), soar, asset)
+
+    assert FAKE_TOKEN not in json.dumps(result.get_data())
