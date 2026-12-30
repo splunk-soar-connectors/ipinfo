@@ -26,7 +26,7 @@ from bs4 import BeautifulSoup
 from phantom.action_result import ActionResult
 from phantom.base_connector import BaseConnector
 
-from ipinfo_consts import *
+import ipinfo_consts as consts
 
 
 class RetVal(tuple):
@@ -228,7 +228,7 @@ class IpinfoConnector(BaseConnector):
             return action_result.get_status()
 
         if response.get("bogon"):
-            return action_result.set_status(phantom.APP_ERROR, IPINFO_BAD_IP_ERROR)
+            return action_result.set_status(phantom.APP_ERROR, consts.IPINFO_BAD_IP_ERROR)
 
         if "loc" in response:
             lat, lng = response["loc"].split(",")
@@ -366,7 +366,7 @@ if __name__ == "__main__":
         try:
             print("Accessing the Login page")
             login_url = BaseConnector._get_phantom_base_url() + "login"
-            r = requests.get(login_url, verify=verify, timeout=IPINFO_DEFAULT_TIMEOUT)
+            r = requests.get(login_url, verify=verify, timeout=consts.IPINFO_DEFAULT_TIMEOUT)
             csrftoken = r.cookies["csrftoken"]
 
             data = dict()
@@ -380,7 +380,11 @@ if __name__ == "__main__":
 
             print("Logging into Platform to get the session id")
             r2 = requests.post(
-                login_url, verify=verify, data=data, headers=headers, timeout=IPINFO_DEFAULT_TIMEOUT
+                login_url,
+                verify=verify,
+                data=data,
+                headers=headers,
+                timeout=consts.IPINFO_DEFAULT_TIMEOUT,
             )
             session_id = r2.cookies["sessionid"]
         except Exception as e:
