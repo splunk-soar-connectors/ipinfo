@@ -299,9 +299,7 @@ class IpinfoConnector(BaseConnector):
     @staticmethod
     def _validate_asn(param):
         regex = r"^AS\d+$"
-        if re.match(regex, param, re.IGNORECASE) is None:
-            return False
-        return True
+        return re.match(regex, param, re.IGNORECASE) is not None
 
     def _validate_ip(self, ip):
         try:
